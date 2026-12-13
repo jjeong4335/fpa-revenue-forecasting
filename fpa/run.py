@@ -77,12 +77,15 @@ def run(ticker: str, recalc: bool = True, selection_start: str | None = None,
     bt["holdout_forecasts"].to_csv(out / "holdout_forecasts.csv", index=False)
     bt["holdout_metrics"].to_csv(out / "holdout_metrics.csv", index=False)
     bt["budgets"].to_csv(out / "budgets.csv", index=False)
+    bt["intervals"].to_csv(out / "holdout_intervals.csv", index=False)
     fc.to_csv(out / "forecast.csv", index=False)
     summary = {"ticker": ticker, "point_in_time": bt["point_in_time"], "quarters_revised_after_first_report": revised,
                "selection_origins": [sel0, str((pd.Timestamp(hold0) - pd.offsets.QuarterEnd(1)).date())],
                "holdout_origins_from": hold0, "chosen_model": best,
                "selection_criterion": "lowest 4-quarter-ahead MAPE in the selection window",
-               "holdout": {f"{r.model} h={r.h}": round(float(r.MAPE), 4) for r in bt["holdout_metrics"].itertuples()}}
+               "holdout": {f"{r.model} h={r.h}": round(float(r.MAPE), 4) for r in bt["holdout_metrics"].itertuples()},
+               "holdout_bias": {f"{r.model} h={r.h}": round(float(r.bias), 4) for r in bt["holdout_metrics"].itertuples()},
+               "interval_80_coverage": {f"h={r.h}": round(r.coverage, 3) for r in bt["intervals"].itertuples()}}
     (out / "backtest_summary.json").write_text(json.dumps(summary, indent=2, default=str))
 
     from fpa.excel_model import build

@@ -88,7 +88,28 @@ def summarize(fc: pd.DataFrame) -> pd.DataFrame:
     g = fc.groupby(["model", "h"])
     return pd.DataFrame({"MAE": g["error"].apply(lambda e: e.abs().mean()),
                          "RMSE": g["error"].apply(lambda e: float(np.sqrt((e ** 2).mean()))),
-                         "MAPE": g["ape"].mean(), "n": g.size()}).reset_index()
+                         "MAPE": g["ape"].mean(),
+                         # mean signed % error: negative = forecasts too low on average
+                         "bias": (fc["error"] / fc["actual_first_reported"]).groupby([fc["model"], fc["h"]]).mean(),
+                         "n": g.size()}).reset_index()
+
+
+def interval_check(sel: pd.DataFrame, hold: pd.DataFrame, model: str, level: float = 0.8) -> pd.DataFrame:
+    """Build a `level` prediction interval per horizon from the model's SELECTION-window errors only,
+    then count how often the holdout actuals fall inside it (empirical coverage)."""
+    lo_q, hi_q = (1 - level) / 2, 1 - (1 - level) / 2
+    rows = []
+    for h, g in hold[hold["model"] == model].groupby("h"):
+        r = sel[(sel["model"] == model) & (sel["h"] == h)]
+        ratio = r["forecast"] / r["actual_first_reported"] - 1
+        q_lo, q_hi = np.quantile(ratio, lo_q), np.quantile(ratio, hi_q)
+        low, high = g["forecast"] / (1 + q_hi), g["forecast"] / (1 + q_lo)
+        inside = (g["actual_first_reported"] >= low) & (g["actual_first_reported"] <= high)
+        rows.append({"model": model, "h": h, "level": level, "n": len(g), "coverage": float(inside.mean()),
+                     "mean_width_pct": float(((high - low) / g["forecast"]).mean()),
+                     "actual_above_interval": int((g["actual_first_reported"] > high).sum()),
+                     "actual_below_interval": int((g["actual_first_reported"] < low).sum())})
+    return pd.DataFrame(rows)
 
 
 def annual_budgets(fc: pd.DataFrame, data: Data) -> pd.DataFrame:
@@ -116,8 +137,9 @@ def run(data: Data, selection_start: str, holdout_start: str, models=MODELS, hor
     scored = [chosen] if chosen == BASELINE else [chosen, BASELINE]
     hold = _forecasts(data, [q for q in qs if q >= hold0], scored, horizon)
     hold_metrics = summarize(hold)
+    intervals = interval_check(sel, hold, chosen)
     budgets = annual_budgets(pd.concat([sel.assign(phase="selection"), hold.assign(phase="holdout")]), data)
     budgets["phase"] = np.where(budgets["fy"] > hold0.year, "holdout", "selection")
     return {"chosen": chosen, "selection_forecasts": sel, "selection_metrics": sel_metrics,
-            "holdout_forecasts": hold, "holdout_metrics": hold_metrics, "budgets": budgets,
+            "holdout_forecasts": hold, "holdout_metrics": hold_metrics, "intervals": intervals, "budgets": budgets,
             "point_in_time": data.point_in_time, "selection_start": sel0, "holdout_start": hold0}

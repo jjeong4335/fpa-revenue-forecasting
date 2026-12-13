@@ -1,0 +1,5 @@
+model,h,level,n,coverage,mean_width_pct,actual_above_interval,actual_below_interval
+seasonal_naive,1,0.8,11,0.6363636363636364,0.22279502620447433,4,0
+seasonal_naive,2,0.8,10,0.6,0.22392396592819436,4,0
+seasonal_naive,3,0.8,9,0.5555555555555556,0.22505170299883406,4,0
+seasonal_naive,4,0.8,8,0.5,0.22617824129918185,4,0

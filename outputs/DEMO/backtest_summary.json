@@ -18,5 +18,21 @@
     "seasonal_naive h=2": 0.049,
     "seasonal_naive h=3": 0.0475,
     "seasonal_naive h=4": 0.0474
+  },
+  "holdout_bias": {
+    "seasonal_drift h=1": 0.016,
+    "seasonal_drift h=2": 0.0234,
+    "seasonal_drift h=3": 0.03,
+    "seasonal_drift h=4": 0.0351,
+    "seasonal_naive h=1": -0.053,
+    "seasonal_naive h=2": -0.049,
+    "seasonal_naive h=3": -0.0475,
+    "seasonal_naive h=4": -0.0474
+  },
+  "interval_80_coverage": {
+    "h=1": 1.0,
+    "h=2": 1.0,
+    "h=3": 1.0,
+    "h=4": 1.0
   }
 }

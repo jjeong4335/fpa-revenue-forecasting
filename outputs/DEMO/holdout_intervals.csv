@@ -1,0 +1,5 @@
+model,h,level,n,coverage,mean_width_pct,actual_above_interval,actual_below_interval
+seasonal_drift,1,0.8,8,1.0,0.08723430866092124,0,0
+seasonal_drift,2,0.8,7,1.0,0.12877479994778257,0,0
+seasonal_drift,3,0.8,6,1.0,0.23186659483327088,0,0
+seasonal_drift,4,0.8,5,1.0,0.2578588779372086,0,0
