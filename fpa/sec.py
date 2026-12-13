@@ -39,10 +39,17 @@ DURATION = {
     "net_income": ["NetIncomeLoss"],
     "cfo": ["NetCashProvidedByUsedInOperatingActivities"],
     "capex": ["PaymentsToAcquirePropertyPlantAndEquipment"],
+    "cfi": ["NetCashProvidedByUsedInInvestingActivities"],
+    "cff": ["NetCashProvidedByUsedInFinancingActivities"],
+    "fx_cash": ["EffectOfExchangeRateOnCashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents",
+                "EffectOfExchangeRateOnCashAndCashEquivalents"],
     "dividends": ["PaymentsOfDividends", "PaymentsOfDividendsCommonStock"],
 }
 INSTANT = {
     "cash": ["CashAndCashEquivalentsAtCarryingValue"],
+    # the cash-flow statement reconciles to this total (incl. restricted cash) from 2018 (ASU 2016-18)
+    "cash_cf_basis": ["CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents",
+                      "CashAndCashEquivalentsAtCarryingValue"],
     "receivables": ["AccountsReceivableNetCurrent", "ReceivablesNetCurrent"],
     "inventory": ["InventoryNet"],
     "ppe": ["PropertyPlantAndEquipmentNet"],
@@ -78,6 +85,8 @@ def _entries(facts: dict, concept: str, unit: str = "USD") -> pd.DataFrame:
     except KeyError:
         return pd.DataFrame()
     df = pd.DataFrame(rows)
+    if df.empty:
+        return df
     df = df[df["form"].isin(["10-K", "10-Q", "10-K/A", "10-Q/A"])].copy()
     if df.empty:
         return df

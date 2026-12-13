@@ -1,0 +1,22 @@
+{
+  "ticker": "DEMO",
+  "point_in_time": false,
+  "quarters_revised_after_first_report": null,
+  "selection_origins": [
+    "2016-12-31",
+    "2023-09-30"
+  ],
+  "holdout_origins_from": "2023-12-31",
+  "chosen_model": "seasonal_drift",
+  "selection_criterion": "lowest 4-quarter-ahead MAPE in the selection window",
+  "holdout": {
+    "seasonal_drift h=1": 0.0221,
+    "seasonal_drift h=2": 0.0279,
+    "seasonal_drift h=3": 0.0334,
+    "seasonal_drift h=4": 0.0351,
+    "seasonal_naive h=1": 0.053,
+    "seasonal_naive h=2": 0.049,
+    "seasonal_naive h=3": 0.0475,
+    "seasonal_naive h=4": 0.0474
+  }
+}

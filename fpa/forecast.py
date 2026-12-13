@@ -8,14 +8,9 @@ Models (all fitted on log revenue except the naive one):
   sarima           SARIMA(1,1,0)(0,1,1)4
   lightgbm         gradient-boosted trees on lags 1-4, YoY growth and quarter, forecast recursively
 
-Walk-forward: at every quarter-end origin in the test window, each model is refitted
-on data up to the origin only and forecasts the next 1-4 quarters. Nothing after the
-origin is ever seen. Metrics: MAE, RMSE, MAPE per model and horizon.
-
-Budget impact: an annual revenue budget is set at each fiscal year end = the sum of the
-4 quarterly forecasts made at that origin. Its error is translated into operating
-income through the contribution margin, the part of a revenue miss that falls through
-to profit when costs are partly committed.
+Every model takes the revenue history known at the forecast origin and returns h
+quarterly forecasts. The backtest protocol (point-in-time data, model selection
+window, one-shot holdout, annual budget test) lives in fpa/backtest.py.
 """
 import warnings
 
@@ -91,54 +86,9 @@ def series(quarterly: pd.DataFrame) -> pd.Series:
     return s.sort_index()
 
 
-def walk_forward(y: pd.Series, test_quarters: int = 16, horizon: int = 4, models=MODELS) -> pd.DataFrame:
-    rows = []
-    for i in range(len(y) - test_quarters, len(y)):
-        train = y.iloc[:i]
-        for name in models:
-            f = FUNCS[name](train, horizon)
-            for k in range(horizon):
-                if i + k < len(y):
-                    rows.append({"origin": train.index[-1], "target": y.index[i + k], "h": k + 1, "model": name,
-                                 "forecast": f[k], "actual": y.iloc[i + k]})
-    df = pd.DataFrame(rows)
-    df["error"] = df["forecast"] - df["actual"]
-    df["ape"] = df["error"].abs() / df["actual"]
-    return df
-
-
-def metrics(bt: pd.DataFrame) -> pd.DataFrame:
-    g = bt.groupby(["model", "h"])
-    m = pd.DataFrame({"MAE": g["error"].apply(lambda e: e.abs().mean()),
-                      "RMSE": g["error"].apply(lambda e: np.sqrt((e ** 2).mean())),
-                      "MAPE": g["ape"].mean(), "n": g.size()}).reset_index()
-    return m.sort_values(["h", "MAPE"])
-
-
-def budget_impact(bt: pd.DataFrame, annual: pd.DataFrame) -> pd.DataFrame:
-    """Annual budget = sum of the 4 forecasts made at the prior fiscal year end."""
-    a = annual.set_index("fy")
-    rows = []
-    for (model, origin), g in bt[bt["origin"].dt.quarter == 4].groupby(["model", "origin"]):
-        if len(g) < 4:
-            continue
-        fy = origin.year + 1
-        if fy not in a.index or (fy - 1) not in a.index:
-            continue
-        prev = a.loc[fy - 1]
-        # contribution margin: gross margin less the variable share of opex (assumed 30% variable)
-        cm = (prev["revenue"] - prev["cogs"] - 0.3 * prev["opex"]) / prev["revenue"]
-        budget, actual = g["forecast"].sum(), g["actual"].sum()
-        op_inc = (prev["revenue"] - prev["cogs"] - prev["opex"]) / 1e6
-        rows.append({"model": model, "fy": fy, "budget_revenue": budget, "actual_revenue": actual,
-                     "variance": actual - budget, "variance_pct": (actual - budget) / budget,
-                     "contribution_margin": cm, "op_income_impact": (actual - budget) * cm,
-                     "op_income_impact_pct_of_prior_op_income": (actual - budget) * cm / op_inc})
-    return pd.DataFrame(rows)
-
-
 def final_forecast(y: pd.Series, model: str, bt: pd.DataFrame, h: int = 8) -> pd.DataFrame:
-    """Point forecast plus an 80% band from the model's own walk-forward errors at each horizon."""
+    """Point forecast plus an 80% band from the model's own backtest errors at each horizon
+    (`bt`: one row per backtest forecast with columns model, h, forecast, actual)."""
     f = FUNCS[model](y, h)
     idx = pd.date_range(y.index[-1] + pd.offsets.QuarterEnd(1), periods=h, freq="QE")
     out = pd.DataFrame({"period_end": idx, "forecast": f})

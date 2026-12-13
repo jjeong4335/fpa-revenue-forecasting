@@ -51,17 +51,20 @@ def make(first_year: int = 2014, last_year: int = 2025, seed: int = 7) -> tuple[
         other_liab = 0.9e10 + (y - first_year) * 1.5e8
         if prev is None:
             cash = 1.0e9
+            cfi = cff = float("nan")
         else:
             d_nwc = (recv + inv - pay) - (prev["receivables"] + prev["inventory"] - prev["payables"])
-            cash = prev["cash"] + ni + da - d_nwc - capex - div + (debt - prev["debt"]) \
-                + (other_liab - prev["other_liab"]) - (other_assets - prev["other_assets"]) + 1.5e8
+            cfi = -capex - (other_assets - prev["other_assets"])
+            cff = -div + (debt - prev["debt"]) + (other_liab - prev["other_liab"]) + 1.5e8
+            cash = prev["cash"] + (ni + da - d_nwc) + cfi + cff
         ta = cash + recv + inv + ppe + other_assets
         tl = pay + debt + other_liab
         cur = {"fy_end": pd.Timestamp(y, 12, 31), "revenue": rev, "cogs": cogs, "opex": opex, "rnd": np.nan,
                "da": da, "interest": interest, "pretax": pretax, "tax": tax, "net_income": ni,
                "cfo": ni + da - ((recv + inv - pay) - ((prev["receivables"] + prev["inventory"] - prev["payables"])
                                                       if prev else (recv + inv - pay))),
-               "capex": capex, "dividends": div, "cash": cash, "receivables": recv, "inventory": inv, "ppe": ppe,
+               "capex": capex, "cfi": cfi, "cff": cff, "fx_cash": 0.0, "cash_cf_basis": cash,
+               "dividends": div, "cash": cash, "receivables": recv, "inventory": inv, "ppe": ppe,
                "total_assets": ta, "payables": pay, "debt": debt, "total_liabilities": tl, "equity": ta - tl,
                "shares": 4.0e8 - (y - first_year) * 1.5e6, "fy": y, "other_liab": other_liab,
                "other_assets": other_assets}

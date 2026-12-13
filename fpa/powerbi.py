@@ -2,8 +2,8 @@
 
   fact_revenue_quarterly   date_key, scenario ('Actual' | 'Forecast'), revenue, low_80, high_80
   fact_financials_annual   fiscal_year, line_item, value_mm
-  fact_budget_variance     fiscal_year, model, budget, actual, variance, variance_pct, op_income_impact
-  fact_forecast_accuracy   model, horizon, mae, rmse, mape
+  fact_budget_variance     fiscal_year, phase, model, budget, actual, variance, variance_pct
+  fact_forecast_accuracy   phase (selection | holdout), model, horizon, mae, rmse, mape
   dim_date                 date_key, year, quarter, label
 """
 from pathlib import Path
@@ -15,8 +15,10 @@ LINES = ["revenue", "cogs", "opex", "da", "interest", "pretax", "tax", "net_inco
          "dividends"]
 
 
-def export(annual: pd.DataFrame, y: pd.Series, fc: pd.DataFrame, budget: pd.DataFrame, metrics: pd.DataFrame,
-           out: Path) -> Path:
+def export(annual: pd.DataFrame, y: pd.Series, fc: pd.DataFrame, bt: dict, out: Path) -> Path:
+    budget = bt["budgets"].rename(columns={"actual_revenue_first_reported": "actual_revenue"})
+    metrics = pd.concat([bt["selection_metrics"].assign(phase="selection"),
+                         bt["holdout_metrics"].assign(phase="holdout")])
     out.mkdir(parents=True, exist_ok=True)
     act = pd.DataFrame({"date_key": y.index, "scenario": "Actual", "revenue": y.values})
     f = fc.rename(columns={"period_end": "date_key", "forecast": "revenue"}).assign(scenario="Forecast")
@@ -32,8 +34,8 @@ def export(annual: pd.DataFrame, y: pd.Series, fc: pd.DataFrame, budget: pd.Data
     long.rename(columns={"fy": "fiscal_year"})[["fiscal_year", "line_item", "value_mm"]].to_csv(
         out / "fact_financials_annual.csv", index=False)
     budget.rename(columns={"fy": "fiscal_year", "budget_revenue": "budget", "actual_revenue": "actual"})[
-        ["fiscal_year", "model", "budget", "actual", "variance", "variance_pct", "op_income_impact"]].to_csv(
+        ["fiscal_year", "phase", "model", "budget", "actual", "variance", "variance_pct"]].to_csv(
         out / "fact_budget_variance.csv", index=False)
     metrics.rename(columns={"h": "horizon", "MAE": "mae", "RMSE": "rmse", "MAPE": "mape"})[
-        ["model", "horizon", "mae", "rmse", "mape"]].to_csv(out / "fact_forecast_accuracy.csv", index=False)
+        ["phase", "model", "horizon", "mae", "rmse", "mape"]].to_csv(out / "fact_forecast_accuracy.csv", index=False)
     return out
