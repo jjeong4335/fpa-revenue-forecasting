@@ -1,0 +1,7 @@
+{
+ "company": "Demo Grid Equipment Co. (fictional)",
+ "ticker": "DEMO",
+ "cik": null,
+ "source": "synthetic (fpa/demo.py) - not a real company",
+ "synthetic": true
+}

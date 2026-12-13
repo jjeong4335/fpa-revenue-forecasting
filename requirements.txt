@@ -1,0 +1,9 @@
+pandas>=2.2
+numpy>=1.26
+statsmodels>=0.14
+lightgbm>=4.3
+scikit-learn>=1.4
+openpyxl>=3.1
+requests>=2.31
+pytest>=8
+# LibreOffice (soffice) is optional: used to recalculate the workbook for the report and tests
