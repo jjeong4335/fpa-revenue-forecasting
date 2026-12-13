@@ -14,7 +14,13 @@ def _v(wb, ref):
 def write(meta: dict, annual: pd.DataFrame, metrics: pd.DataFrame, budget: pd.DataFrame, best: str,
           xlsx: Path, out: Path) -> Path:
     vals_path = xlsx.with_name(xlsx.stem + "_values.xlsx")
-    wb = load_workbook(vals_path if vals_path.exists() else xlsx, data_only=True)
+    if not vals_path.exists():
+        out.write_text(f"# {meta['company']}: FP&A one-pager\n\nNot generated: the workbook has not been "
+                       "recalculated, so its values cannot be read. Install LibreOffice "
+                       "(`brew install --cask libreoffice` on macOS) and re-run `python -m fpa.run`. "
+                       f"The model itself is fine: open `{xlsx.name}` in Excel.\n")
+        return out
+    wb = load_workbook(vals_path, data_only=True)
     g = lambda ref, default=float("nan"): (_v(wb, ref) if _v(wb, ref) is not None else default)  # noqa: E731
     a = annual.sort_values("fy")
     fy0, fy1 = int(a["fy"].iloc[0]), int(a["fy"].iloc[-1])

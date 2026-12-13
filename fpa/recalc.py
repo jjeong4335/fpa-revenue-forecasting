@@ -19,6 +19,9 @@ ERRORS = ("#REF!", "#DIV/0!", "#VALUE!", "#NAME?", "#N/A", "#NUM!", "#NULL!")
 def recalc(path: Path, timeout: int = 120) -> dict:
     path = Path(path)
     soffice = shutil.which("soffice") or shutil.which("libreoffice")
+    mac = Path("/Applications/LibreOffice.app/Contents/MacOS/soffice")   # Homebrew cask does not add it to PATH
+    if not soffice and mac.exists():
+        soffice = str(mac)
     if not soffice:
         return {"status": "skipped", "reason": "LibreOffice not installed; Excel will calculate on open"}
     with tempfile.TemporaryDirectory() as tmp:
