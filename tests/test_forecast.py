@@ -36,3 +36,21 @@ def test_budget_years_split_by_phase():
     b = r["budgets"]
     assert set(b.loc[b["fy"] >= 2024, "phase"]) == {"holdout"} and set(b.loc[b["fy"] <= 2023, "phase"]) == {"selection"}
     assert np.allclose(b["variance"], b["actual_revenue_first_reported"] - b["budget_revenue"])
+
+
+def test_interval_uses_selection_errors_and_counts_coverage():
+    import pandas as pd
+    sel = pd.DataFrame({"model": "m", "h": 1, "forecast": [90.0, 100, 110, 95, 105],
+                        "actual_first_reported": 100.0})
+    hold = pd.DataFrame({"model": "m", "h": 1, "forecast": [100.0, 100.0], "actual_first_reported": [100.0, 150.0]})
+    iv = B.interval_check(sel, hold, "m")
+    assert iv.loc[0, "coverage"] == 0.5 and iv.loc[0, "actual_above_interval"] == 1
+
+
+def test_bias_sign():
+    q, a = demo.make()
+    r = B.run(B.from_series(F.series(q), a), "2018-12-31", "2023-12-31")
+    m = r["holdout_metrics"]
+    fc = r["holdout_forecasts"]
+    x = fc[(fc["model"] == m.iloc[0]["model"]) & (fc["h"] == m.iloc[0]["h"])]
+    assert np.isclose(m.iloc[0]["bias"], (x["error"] / x["actual_first_reported"]).mean())

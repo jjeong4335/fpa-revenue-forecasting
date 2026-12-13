@@ -35,17 +35,21 @@ SEC companyfacts JSON ──fpa.sec──> quarterly_revenue.csv, annual_stateme
 
 **Data vintages.** All 59 quarters were checked against every filing: none of Eaton's quarterly revenue figures was revised after first report, so the point-in-time series equals the latest one here. The protocol still matters for which data each origin could see (e.g. Q4 only exists once the 10-K is filed).
 
-**Model selection** (25 forecasts per model, 4 quarters ahead):
+**Model selection** (25 forecasts per model, 4 quarters ahead; bias = mean of (forecast - actual) / actual):
 
-| model | MAPE |
-|---|---|
-| **seasonal naive** (chosen) | **8.9%** |
-| LightGBM | 10.6% |
-| regression (trend + quarter) | 10.6% |
-| seasonal naive with drift | 11.0% |
-| SARIMA(1,1,0)(0,1,1)4 | 11.2% |
+| model | MAE ($mm) | RMSE ($mm) | MAPE | bias |
+|---|---|---|---|---|
+| **seasonal naive** (chosen) | **442** | **587** | **8.9%** | -1.6% |
+| LightGBM | 535 | 676 | 10.6% | -5.6% |
+| regression (log revenue ~ trend + quarter dummies, last 5 years) | 545 | 671 | 10.6% | -2.7% |
+| seasonal naive with drift | 537 | 715 | 11.0% | -1.3% |
+| SARIMA(1,1,0)(0,1,1)4 | 557 | 873 | 11.2% | -3.3% |
+
+One quarter ahead SARIMA is best (6.1% MAPE vs 8.2% for naive); the choice is made at the four-quarter horizon because that is the budget horizon.
 
 **Holdout, scored once** (origins 2023Q4-2026Q2): seasonal naive, 10.7% MAPE one quarter ahead (n=11) and 11.9% four quarters ahead (n=8). Annual revenue budgets set on the 10-K filing day came in 7.3% (FY2024) and 10.3% (FY2025) below actual revenue.
+
+**Every holdout forecast was too low** (bias equals -MAPE at every horizon), and the 80% prediction interval built from selection-window errors covered only 64% of actuals one quarter ahead and 50% four quarters ahead, with every miss above the interval. The selection years were a flat period with a 2020 collapse; the holdout is a growth period that a no-growth forecast cannot follow. For planning, the practical reading is that the model's numbers are a floor in a growth phase and its intervals understate upside risk; a regime check (recent growth vs the selection period) should come before reusing a model chosen on the earlier years.
 
 **What this changed.** An earlier version of this project reported 5.5% vs 10.6% (drift model vs naive). That came from choosing the model on the same 16 quarters it was scored on, a period of strong growth that favours trend-following models. Choosing on earlier years, which include the 2020 collapse, picks the naive model instead, and the honest out-of-sample error is about 11-12% in a period when Eaton's revenue grew 7-22% a year. The earlier operating-income figure (7.2% vs 15.4%) was a contribution-margin estimate on three years of revenue error, not a measured operating-income budget, and has been removed.
 

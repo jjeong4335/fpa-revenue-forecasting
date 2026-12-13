@@ -14,19 +14,22 @@ Each forecast uses only SEC filings accepted by the day its origin quarter was f
 
 **1. Model selection** (origins 2016Q4-2023Q3, targets before the holdout), 4 quarters ahead:
 
-| model | MAPE | forecasts |
-|---|---|---|
-| seasonal_naive (chosen) | 8.9% | 25 |
-| lightgbm | 10.6% | 25 |
-| regression | 10.6% | 25 |
-| seasonal_drift | 11.0% | 25 |
-| sarima | 11.2% | 25 |
+| model | MAE ($mm) | RMSE ($mm) | MAPE | bias | forecasts |
+|---|---|---|---|---|---|
+| seasonal_naive (chosen) | 442 | 587 | 8.9% | -1.6% | 25 |
+| lightgbm | 535 | 676 | 10.6% | -5.6% | 25 |
+| regression | 545 | 671 | 10.6% | -2.7% | 25 |
+| seasonal_drift | 537 | 715 | 11.0% | -1.3% | 25 |
+| sarima | 557 | 873 | 11.2% | -3.3% | 25 |
 
 **2. Holdout** (origins from 2023Q4, scored once):
 
-| model | 1 quarter ahead | 4 quarters ahead |
-|---|---|---|
-| seasonal_naive (chosen) | 10.7% (n=11) | 11.9% (n=8) |
+| model | horizon | MAE ($mm) | MAPE | bias | forecasts |
+|---|---|---|---|---|---|
+| seasonal_naive (chosen) | 1q | 799 | 10.7% | -10.7% | 11 |
+| seasonal_naive (chosen) | 4q | 922 | 11.9% | -11.9% | 8 |
+
+80% prediction interval (from selection-window errors) on the holdout: coverage 1q 64%, 2q 60%, 3q 56%, 4q 50%; misses: 16 actuals above the interval, 0 below (of 38 forecasts).
 
 **3. Annual revenue budget** (set on the prior 10-K filing day, holdout years): FY2024 +7.3%, FY2025 +10.3% (actual vs budget).
 

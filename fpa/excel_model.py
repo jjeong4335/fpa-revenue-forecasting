@@ -482,7 +482,7 @@ def build(company: str, synthetic: bool, source: str, annual: pd.DataFrame, quar
     fs.add_chart(ch, "I3")
     r = last_r + 3
     section(fs, r, f"1) Model selection ({sel_desc.split(';')[0]})")
-    header_row(fs, r + 1, ["Model", "Horizon (q)", "MAE", "RMSE", "MAPE", "Forecasts"])
+    header_row(fs, r + 1, ["Model", "Horizon (q)", "MAE", "RMSE", "MAPE", "Forecasts", "Bias"])
     rr = r + 2
     for _, m in sel_m[sel_m["h"].isin([1, 4])].sort_values(["h", "MAPE"]).iterrows():
         f(fs, f"B{rr}", "chosen" if (m["model"] == best_model and m["h"] == 4) else None, "label", bold=True)
@@ -492,10 +492,11 @@ def build(company: str, synthetic: bool, source: str, annual: pd.DataFrame, quar
         f(fs, f"F{rr}", round(float(m["RMSE"]), 3), "input", USD)
         f(fs, f"G{rr}", round(float(m["MAPE"]), 4), "input", PCT)
         f(fs, f"H{rr}", int(m["n"]), "input", "0")
+        f(fs, f"I{rr}", round(float(m["bias"]), 4), "input", PCT)
         rr += 1
     rr += 1
     section(fs, rr, f"2) Holdout, scored once (origins from {q_label(hold0)}): chosen model and baseline only")
-    header_row(fs, rr + 1, ["Model", "Horizon (q)", "MAE", "RMSE", "MAPE", "Forecasts"])
+    header_row(fs, rr + 1, ["Model", "Horizon (q)", "MAE", "RMSE", "MAPE", "Forecasts", "Bias"])
     rr += 2
     for _, m in hold_m.sort_values(["model", "h"]).iterrows():
         f(fs, f"C{rr}", m["model"], "input")
@@ -504,7 +505,23 @@ def build(company: str, synthetic: bool, source: str, annual: pd.DataFrame, quar
         f(fs, f"F{rr}", round(float(m["RMSE"]), 3), "input", USD)
         f(fs, f"G{rr}", round(float(m["MAPE"]), 4), "input", PCT)
         f(fs, f"H{rr}", int(m["n"]), "input", "0")
+        f(fs, f"I{rr}", round(float(m["bias"]), 4), "input", PCT)
         rr += 1
+    rr += 1
+    iv = bt.get("intervals")
+    if iv is not None and len(iv):
+        section(fs, rr, "3) 80% prediction interval built from selection-window errors, checked on the holdout")
+        header_row(fs, rr + 1, ["Horizon (q)", "Forecasts", "Coverage", "Mean width", "Actual above", "Actual below"])
+        rr += 2
+        for _, m in iv.iterrows():
+            f(fs, f"C{rr}", int(m["h"]), "input", "0")
+            f(fs, f"D{rr}", int(m["n"]), "input", "0")
+            f(fs, f"E{rr}", round(float(m["coverage"]), 4), "input", PCT)
+            f(fs, f"F{rr}", round(float(m["mean_width_pct"]), 4), "input", PCT)
+            f(fs, f"G{rr}", int(m["actual_above_interval"]), "input", "0")
+            f(fs, f"H{rr}", int(m["actual_below_interval"]), "input", "0")
+            rr += 1
+        f(fs, f"B{rr}", "Bias = mean of (forecast - actual) / actual; negative means forecasts were too low.", "label")
 
     for ws in wb.worksheets:
         ws.freeze_panes = "C4" if ws.title not in ("Cover",) else None

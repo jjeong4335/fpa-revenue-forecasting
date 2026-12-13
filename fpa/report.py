@@ -55,14 +55,24 @@ def write(meta: dict, annual: pd.DataFrame, bt: dict, summary: dict, xlsx: Path,
              "the projection's cash-flow ending cash equals balance-sheet cash every year.", "",
              "## Revenue forecast backtest", "", pit, "",
              f"**1. Model selection** (origins {q(bt['selection_start'])}-{q(s_end)}, targets before the holdout), "
-             "4 quarters ahead:", "", "| model | MAPE | forecasts |", "|---|---|---|"]
+             "4 quarters ahead:", "", "| model | MAE ($mm) | RMSE ($mm) | MAPE | bias | forecasts |",
+             "|---|---|---|---|---|---|"]
     for r in sel[sel["h"] == 4].sort_values("MAPE").itertuples():
-        lines.append(f"| {r.model}{' (chosen)' if r.model == chosen else ''} | {r.MAPE:.1%} | {r.n} |")
+        lines.append(f"| {r.model}{' (chosen)' if r.model == chosen else ''} | {r.MAE:,.0f} | {r.RMSE:,.0f} | "
+                     f"{r.MAPE:.1%} | {r.bias:+.1%} | {r.n} |")
     lines += ["", f"**2. Holdout** (origins from {q(h0)}, scored once):", "",
-              "| model | 1 quarter ahead | 4 quarters ahead |", "|---|---|---|"]
+              "| model | horizon | MAE ($mm) | MAPE | bias | forecasts |", "|---|---|---|---|---|---|"]
     for m in dict.fromkeys([chosen, base]):
-        lines.append(f"| {m}{' (chosen)' if m == chosen else ' (baseline)'} | {hold.loc[(m, 1), 'MAPE']:.1%} "
-                     f"(n={hold.loc[(m, 1), 'n']}) | {hold.loc[(m, 4), 'MAPE']:.1%} (n={hold.loc[(m, 4), 'n']}) |")
+        for h in (1, 4):
+            x = hold.loc[(m, h)]
+            lines.append(f"| {m}{' (chosen)' if m == chosen else ' (baseline)'} | {h}q | {x['MAE']:,.0f} | "
+                         f"{x['MAPE']:.1%} | {x['bias']:+.1%} | {int(x['n'])} |")
+    iv = bt.get("intervals")
+    if iv is not None and len(iv):
+        above, below = int(iv["actual_above_interval"].sum()), int(iv["actual_below_interval"].sum())
+        lines += ["", "80% prediction interval (from selection-window errors) on the holdout: coverage "
+                  + ", ".join(f"{r.h}q {r.coverage:.0%}" for r in iv.itertuples())
+                  + f"; misses: {above} actuals above the interval, {below} below (of {int(iv['n'].sum())} forecasts)."]
     if len(bh):
         lines += ["", "**3. Annual revenue budget** (set on the prior 10-K filing day, holdout years): " + ", ".join(
             f"FY{int(r.fy)} {r.variance_pct:+.1%}" for r in bh.itertuples()) + " (actual vs budget)."]
