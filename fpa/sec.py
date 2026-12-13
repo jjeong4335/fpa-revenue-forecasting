@@ -33,7 +33,7 @@ DURATION = {
     "opex": ["SellingGeneralAndAdministrativeExpense"],
     "rnd": ["ResearchAndDevelopmentExpense"],
     "da": ["DepreciationDepletionAndAmortization", "DepreciationAndAmortization"],
-    "interest": ["InterestExpense", "InterestExpenseNonoperating"],
+    "interest": ["InterestExpense", "InterestExpenseNonoperating", "InterestExpenseOperating", "InterestPaid"],
     "pretax": ["IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest"],
     "tax": ["IncomeTaxExpenseBenefit"],
     "net_income": ["NetIncomeLoss"],
@@ -43,7 +43,7 @@ DURATION = {
 }
 INSTANT = {
     "cash": ["CashAndCashEquivalentsAtCarryingValue"],
-    "receivables": ["AccountsReceivableNetCurrent"],
+    "receivables": ["AccountsReceivableNetCurrent", "ReceivablesNetCurrent"],
     "inventory": ["InventoryNet"],
     "ppe": ["PropertyPlantAndEquipmentNet"],
     "total_assets": ["Assets"],
@@ -89,9 +89,14 @@ def _entries(facts: dict, concept: str, unit: str = "USD") -> pd.DataFrame:
     return df
 
 
-def _durations(facts: dict, concepts: list[str]) -> pd.DataFrame:
+def _durations(facts: dict, concepts: list[str], positive: bool = False) -> pd.DataFrame:
     frames = [_entries(facts, c) for c in concepts]
     frames = [f for f in frames if not f.empty and "start" in f]
+    if positive:
+        # some filers tag a placeholder 0 under one revenue concept and the real total under
+        # another (Eaton: Revenues = 0, SalesRevenueNet = 22,046 for FY2013); a zero or
+        # negative revenue is never the company total, so drop it before choosing
+        frames = [f[f["val"] > 0] for f in frames]
     if not frames:
         return pd.DataFrame(columns=["start", "end", "val", "days"])
     # combine concepts (companies switch tags, e.g. Revenues -> RevenueFromContract... in 2018)
@@ -101,13 +106,13 @@ def _durations(facts: dict, concepts: list[str]) -> pd.DataFrame:
 
 def quarterly(facts: dict, concepts: list[str] = REVENUE) -> pd.DataFrame:
     """One row per fiscal quarter: period_end, value, derived (True for Q4 = FY - Q1..Q3)."""
-    d = _durations(facts, concepts)
+    d = _durations(facts, concepts, positive=True)
     q = d[d["days"].between(80, 100)][["start", "end", "val"]].assign(derived=False)
     fy = d[d["days"].between(350, 380)]
     extra = []
     for _, y in fy.iterrows():
         inside = q[(q["start"] >= y["start"] - pd.Timedelta(days=5)) & (q["end"] <= y["end"])]
-        if len(inside) == 3 and not (q["end"] == y["end"]).any():
+        if len(inside) == 3 and not (q["end"] == y["end"]).any() and y["val"] > inside["val"].sum():
             extra.append({"start": inside["end"].max() + pd.Timedelta(days=1), "end": y["end"],
                           "val": y["val"] - inside["val"].sum(), "derived": True})
     out = pd.concat([q, pd.DataFrame(extra)], ignore_index=True) if extra else q
@@ -115,24 +120,40 @@ def quarterly(facts: dict, concepts: list[str] = REVENUE) -> pd.DataFrame:
     return out.rename(columns={"end": "period_end", "val": "value"})[["period_end", "value", "derived"]]
 
 
+def _instant(facts: dict, concept: str) -> pd.Series:
+    e = _entries(facts, concept)
+    return pd.Series(dtype=float) if e.empty else e.set_index("end")["val"]
+
+
 def annual(facts: dict) -> pd.DataFrame:
     """Wide table: one row per fiscal year end, one column per line item (USD)."""
-    fy = _durations(facts, REVENUE)
+    fy = _durations(facts, REVENUE, positive=True)
     fy = fy[fy["days"].between(350, 380)]
     ends = sorted(fy["end"].unique())
     out = pd.DataFrame({"fy_end": ends})
     for item, concepts in DURATION.items():
-        d = _durations(facts, concepts)
-        d = d[d["days"].between(350, 380)].set_index("end")["val"]
-        out[item] = out["fy_end"].map(d)
+        if item == "revenue":
+            d = _durations(facts, concepts, positive=True)
+            out[item] = out["fy_end"].map(d[d["days"].between(350, 380)].set_index("end")["val"])
+            continue
+        vals = pd.Series(dtype=float)
+        for c in concepts:            # priority order: a later concept only fills years the earlier one lacks
+            d = _durations(facts, [c])
+            d = d[d["days"].between(350, 380)]
+            if not d.empty:
+                vals = vals.combine_first(d.set_index("end")["val"])
+        out[item] = out["fy_end"].map(vals)
     for item, concepts in INSTANT.items():
         unit = "shares" if item == "shares" else "USD"
         vals = pd.Series(dtype=float)
         for c in concepts:
             e = _entries(facts, c, unit)
             if not e.empty:
-                vals = e.set_index("end")["val"].combine_first(vals)
+                vals = vals.combine_first(e.set_index("end")["val"])
         out[item] = out["fy_end"].map(vals)
+    # some filers (Eaton) never tag total Liabilities, only current + noncurrent
+    cur, non = (out["fy_end"].map(_instant(facts, c)) for c in ("LiabilitiesCurrent", "LiabilitiesNoncurrent"))
+    out["total_liabilities"] = out["total_liabilities"].fillna(cur + non)
     out["fy"] = pd.to_datetime(out["fy_end"]).dt.year
     return out
 
