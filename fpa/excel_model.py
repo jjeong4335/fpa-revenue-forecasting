@@ -72,9 +72,18 @@ def section(ws, row, text):
 
 
 def build(company: str, synthetic: bool, source: str, annual: pd.DataFrame, quarterly_fc: pd.DataFrame,
-          y_quarterly: pd.Series, metrics: pd.DataFrame, budget: pd.DataFrame, best_model: str,
-          base_growth: list[float], out: Path) -> Path:
-    a = annual.sort_values("fy").tail(5).reset_index(drop=True)
+          y_quarterly: pd.Series, bt: dict, base_growth: list[float], out: Path) -> Path:
+    best_model = bt["chosen"]
+    sel_m, hold_m, budget = bt["selection_metrics"], bt["holdout_metrics"], bt["budgets"]
+    q_label = lambda t: f"{pd.Timestamp(t).year}Q{pd.Timestamp(t).quarter}"  # noqa: E731
+    hold0 = pd.Timestamp(bt["holdout_start"])
+    sel_desc = (f"chosen by 4-quarter-ahead MAPE on origins {q_label(bt['selection_start'])}-"
+                f"{q_label(hold0 - pd.offsets.QuarterEnd(1))}; holdout = origins from {q_label(hold0)}, scored once")
+    pit = ("point-in-time: each origin sees only SEC filings accepted by the day it was first reported"
+           if bt["point_in_time"] else "demo data: latest values, no filing dates")
+    full = annual.sort_values("fy").reset_index(drop=True)
+    a = full.tail(5).reset_index(drop=True)
+    prior_cash = full["cash_cf_basis"].iloc[-6] if "cash_cf_basis" in full and len(full) >= 6 else float("nan")
     years_h = [str(int(v)) for v in a["fy"]]
     last = int(a["fy"].iloc[-1])
     years_p = [str(last + k) for k in range(1, 6)]
@@ -92,7 +101,8 @@ def build(company: str, synthetic: bool, source: str, annual: pd.DataFrame, quar
           "alert", bold=True)
         r = 6
     rows = [("Data source", source), ("Units", "$ millions unless stated; shares in millions"),
-            ("Forecast model used for the base case", best_model),
+            ("Forecast model used for the base case", f"{best_model} ({sel_desc})"),
+            ("Backtest data", pit),
             ("Scenario selector", "Assumptions!B4 (1 = Bear, 2 = Base, 3 = Bull)")]
     for i, (k, v) in enumerate(rows):
         f(cv, f"B{r + i}", k, "label", bold=True)
@@ -108,7 +118,11 @@ def build(company: str, synthetic: bool, source: str, annual: pd.DataFrame, quar
     key = [("Value per share ($)", "=DCF!C23", USD2), ("Enterprise value ($mm)", "=DCF!C19", USD),
            (f"Revenue {years_p[0]}E ($mm)", "=Model!D5", USD), (f"Revenue {years_p[-1]}E ($mm)", "=Model!H5", USD),
            ("WACC", "=Assumptions!C43", PCT),
-           ("Balance sheet check", '=IF(SUMPRODUCT(ABS(Model!D29:H29))<0.001,"OK - balances","ERROR")', None),
+           ("Opening balance sheet balances", '=IF(ABS(Model!C29)<0.001,"OK","ERROR")', None),
+           ("Projected cash: cash flow = balance sheet",
+            '=IF(SUMPRODUCT(ABS(Model!D29:H29))<0.001,"OK - ties every year","ERROR")', None),
+           ("Reported cash flows reconcile to reported cash (max gap, $mm)",
+            "=MAX(ABS(MIN(Historical!C54:G54)),ABS(MAX(Historical!C54:G54)))", USD),
            ("Scenario sheet ties to DCF", '=IF(ABS(Scenarios!C40-DCF!C23)<0.001,"OK","ERROR")', None)]
     for i, (k, v, fmt) in enumerate(key):
         f(cv, f"B{r + 1 + i}", k, "label")
@@ -165,6 +179,26 @@ def build(company: str, synthetic: bool, source: str, annual: pd.DataFrame, quar
             if frm:
                 f(hs, f"{c}{row}", frm, "formula", MULT if row == 42 else PCT)
     f(hs, "B44", "ROE/ROA in the first column use year-end balances (no prior year in the sheet).", "label")
+    section(hs, 46, "Cash reconciliation, as reported: beginning cash + operating + investing + financing + FX = ending cash")
+    for row, lab in {47: "Cash, beginning (incl. restricted)", 48: "Cash from operations", 49: "Cash from investing",
+                     50: "Cash from financing", 51: "Effect of exchange rates", 52: "Cash, ending: from cash flows",
+                     53: "Cash, ending: reported (incl. restricted)", 54: "Difference"}.items():
+        f(hs, f"B{row}", lab, "label", bold=row in (52, 54))
+    for j in range(5):
+        c, p = L(3 + j), (L(2 + j) if j else None)
+        if p:
+            f(hs, f"{c}47", f"={p}53", "formula", USD)
+        else:
+            f(hs, f"{c}47", 0.0 if pd.isna(prior_cash) else round(prior_cash / 1e6, 3), "input", USD,
+              comment="Prior fiscal year's reported ending cash (incl. restricted cash).")
+        f(hs, f"{c}48", f"={c}28", "formula", USD)
+        for row, col in ((49, "cfi"), (50, "cff"), (51, "fx_cash"), (53, "cash_cf_basis")):
+            v = mm(a.loc[j, col]) if col in a else None
+            f(hs, f"{c}{row}", 0.0 if v is None else round(v, 3), "input", USD)
+        f(hs, f"{c}52", f"=SUM({c}47:{c}51)", "formula", USD, bold=True)
+        f(hs, f"{c}54", f"=ROUND({c}52-{c}53,3)", "formula", USD, bold=True)
+    f(hs, "B55", "Small differences are rounding in the filings; restricted cash is included from FY2018 (ASU 2016-18).",
+      "label")
 
     # ------------------------------------------------------------------ Assumptions
     asm = wb.create_sheet("Assumptions")
@@ -234,15 +268,17 @@ def build(company: str, synthetic: bool, source: str, annual: pd.DataFrame, quar
               10: "Depreciation & amortization", 11: "EBITDA", 12: "Interest expense", 13: "Pre-tax income", 14: "Income tax",
               15: "Net income", 18: "Cash", 19: "Receivables + inventory", 20: "PP&E, net", 21: "Other assets",
               22: "Total assets", 23: "Accounts payable", 24: "Debt", 25: "Other liabilities", 26: "Total liabilities",
-              27: "Shareholders' equity", 28: "Total liabilities + equity", 29: "Balance check (should be 0)",
+              27: "Shareholders' equity", 28: "Total liabilities + equity",
+              29: "Check (actual: assets - L&E; projected: cash-flow cash - balance-sheet cash)",
               31: "Net income", 32: "Depreciation & amortization", 33: "Increase in net working capital",
               34: "Cash from operations", 35: "Capital expenditures", 36: "Cash from investing", 37: "Dividends",
-              38: "Cash from financing", 39: "Net change in cash"}
+              38: "Cash from financing", 39: "Net change in cash", 40: "Cash, beginning of year",
+              41: "Cash, end of year (from cash flows)"}
     section(md, 4, "Income statement")
     section(md, 17, "Balance sheet")
     section(md, 30, "Cash flow statement")
     for row, lab in labels.items():
-        f(md, f"B{row}", lab, "label", bold=row in (7, 9, 15, 22, 26, 28, 34, 39))
+        f(md, f"B{row}", lab, "label", bold=row in (7, 9, 15, 22, 26, 28, 34, 39, 41))
     base = {5: "=Historical!G4", 6: "=Historical!G5", 7: "=C5-C6", 8: "=Historical!G7", 9: "=C7-C8",
             10: "=Historical!G9", 11: "=C9+C10", 12: "=Historical!G10", 13: "=Historical!G11", 14: "=Historical!G12",
             15: "=Historical!G13", 18: "=Historical!G15", 19: "=Historical!G16+Historical!G17", 20: "=Historical!G18",
@@ -257,18 +293,20 @@ def build(company: str, synthetic: bool, source: str, annual: pd.DataFrame, quar
         rowsf = {5: f"={p}5*(1+{A}{ac}11)", 6: f"={c}5*(1-{A}{ac}16)", 7: f"={c}5-{c}6", 8: f"={c}5*{A}{ac}21",
                  9: f"={c}7-{c}8", 10: f"={c}5*{A}$C$23", 11: f"={c}9+{c}10", 12: f"={p}24*{A}$C$28",
                  13: f"={c}9-{c}12", 14: f"=MAX(0,{c}13*{A}$C$27)", 15: f"={c}13-{c}14",
-                 18: f"={p}18+{c}39", 19: f"={c}5*{A}$C$25", 20: f"={p}20+{c}35-{c}10", 21: f"={p}21",
+                 18: f"={c}26+{c}27-({c}19+{c}20+{c}21)", 19: f"={c}5*{A}$C$25", 20: f"={p}20+{c}35-{c}10", 21: f"={p}21",
                  22: f"=SUM({c}18:{c}21)", 23: f"={c}5*{A}$C$26", 24: f"={p}24", 25: f"={p}25", 26: f"=SUM({c}23:{c}25)",
-                 27: f"={p}27+{c}15-{c}37", 28: f"={c}26+{c}27", 29: f"=ROUND({c}22-{c}28,6)",
+                 27: f"={p}27+{c}15-{c}37", 28: f"={c}26+{c}27", 29: f"=ROUND({c}41-{c}18,6)",
                  31: f"={c}15", 32: f"={c}10", 33: f"=({c}19-{c}23)-({p}19-{p}23)", 34: f"={c}31+{c}32-{c}33",
                  35: f"={c}5*{A}$C$24", 36: f"=-{c}35", 37: f"=MAX(0,{c}15*{A}$C$29)", 38: f"=-{c}37",
-                 39: f"={c}34+{c}36+{c}38"}
+                 39: f"={c}34+{c}36+{c}38", 40: f"={p}18", 41: f"={c}40+{c}39"}
         for row, frm in rowsf.items():
             f(md, f"{c}{row}", frm, "formula", USD, bold=row in (7, 9, 15, 22, 26, 28, 34, 39))
     for row in (7, 9, 15, 22, 28, 34, 39):
         for j in range(6):
             md[f"{L(3 + j)}{row}"].border = THIN
-    f(md, "B41", "Debt, other assets and other liabilities are held flat; cash is the balancing item.", "label")
+    f(md, "B43", "Balance-sheet cash = liabilities + equity - non-cash assets. Ending cash is computed separately from "
+                 "beginning cash + operating + investing + financing cash flows; row 29 proves the two agree.", "label")
+    f(md, "B44", "Debt, other assets and other liabilities are held flat in the projection.", "label")
 
     # ------------------------------------------------------------------ DCF
     dc = wb.create_sheet("DCF")
@@ -374,6 +412,7 @@ def build(company: str, synthetic: bool, source: str, annual: pd.DataFrame, quar
     bv = wb.create_sheet("Budget vs Actual")
     b = budget[budget["model"] == best_model].sort_values("fy")
     fy_b = int(b["fy"].iloc[-1]) if len(b) else last
+    b_naive = budget[budget["model"] == "seasonal_naive"].set_index("fy")
     brow = b.iloc[-1] if len(b) else None
     title(bv, f"Budget vs actual, FY{fy_b} ($mm)",
           f"Assumption-based budget: revenue = the {best_model} forecast made at FY{fy_b - 1} year end (walk-forward, "
@@ -391,28 +430,30 @@ def build(company: str, synthetic: bool, source: str, annual: pd.DataFrame, quar
         f(bv, f"B{row}", lab, "label", bold=row in (7, 9))
         if row == 5:
             f(bv, "C5", round(float(brow["budget_revenue"]), 3) if brow is not None else 0, "input", USD, fill=YELLOW,
-              comment=f"Sum of the four quarterly {best_model} forecasts made at FY{fy_b - 1} Q4 (fpa/forecast.py).")
+              comment=f"Sum of the four quarterly {best_model} forecasts made on {pd.Timestamp(brow['budget_set_on']).date()} "
+                      f"(the FY{fy_b - 1} 10-K filing date), from filings available that day (fpa/backtest.py).")
         else:
             f(bv, f"C{row}", bud, "formula", USD)
         f(bv, f"D{row}", act, "link", USD)
         f(bv, f"E{row}", f"=D{row}-C{row}", "formula", USD)
         f(bv, f"F{row}", f"=IF(C{row}=0,0,E{row}/C{row})", "formula", PCT)
         f(bv, f"G{row}", f'=IF({sign}*E{row}>=0,"Favorable","Unfavorable")', "formula")
-    section(bv, 12, "Revenue budget accuracy by year (same method)")
-    header_row(bv, 13, ["Fiscal year", "Budget", "Actual", "Variance %", "Op. income impact", "% of prior op. income"])
+    section(bv, 12, f"Revenue budget accuracy by year: {best_model} budget set on the prior 10-K filing date")
+    header_row(bv, 13, ["Fiscal year", "Phase", "Budget set on", "Budget", "Actual (first reported)", "Variance %"])
     for i, (_, rr) in enumerate(b.iterrows()):
         r = 14 + i
         f(bv, f"C{r}", str(int(rr["fy"])), "input")
-        f(bv, f"D{r}", round(float(rr["budget_revenue"]), 3), "input", USD)
-        f(bv, f"E{r}", round(float(rr["actual_revenue"]), 3), "input", USD)
-        f(bv, f"F{r}", f"=IF(D{r}=0,0,E{r}/D{r}-1)", "formula", PCT)
-        f(bv, f"G{r}", round(float(rr["op_income_impact"]), 3), "input", USD,
-          comment="Revenue variance x contribution margin (gross margin less 30% of opex treated as variable)." if i == 0 else None)
-        f(bv, f"H{r}", round(float(rr["op_income_impact_pct_of_prior_op_income"]), 4), "input", PCT)
+        f(bv, f"D{r}", rr["phase"], "input")
+        f(bv, f"E{r}", str(pd.Timestamp(rr["budget_set_on"]).date()), "input")
+        f(bv, f"F{r}", round(float(rr["budget_revenue"]), 3), "input", USD)
+        f(bv, f"G{r}", round(float(rr["actual_revenue_first_reported"]), 3), "input", USD)
+        f(bv, f"H{r}", f"=IF(F{r}=0,0,G{r}/F{r}-1)", "formula", PCT)
+    f(bv, f"B{15 + len(b)}", "Selection years were used to choose the model; only holdout years are an "
+                             "out-of-sample test.", "label")
 
     # ------------------------------------------------------------------ Forecast
     fs = wb.create_sheet("Forecast")
-    title(fs, "Quarterly revenue forecast ($mm)", f"Model: {best_model}. 80% band from its own walk-forward errors. "
+    title(fs, "Quarterly revenue forecast ($mm)", f"Model: {best_model}. 80% band from its own backtest errors. "
                                                   "Values are Python model outputs (fpa/forecast.py).", 8)
     header_row(fs, 3, ["Quarter", "Actual", "Forecast", "Low (80%)", "High (80%)"])
     hist = y_quarterly.tail(12)
@@ -440,16 +481,30 @@ def build(company: str, synthetic: bool, source: str, annual: pd.DataFrame, quar
     ch.title.overlay = False
     fs.add_chart(ch, "I3")
     r = last_r + 3
-    section(fs, r, "Walk-forward accuracy (test window: last 16 quarters)")
+    section(fs, r, f"1) Model selection ({sel_desc.split(';')[0]})")
     header_row(fs, r + 1, ["Model", "Horizon (q)", "MAE", "RMSE", "MAPE", "Forecasts"])
-    for i, (_, m) in enumerate(metrics[metrics["h"].isin([1, 4])].sort_values(["h", "MAPE"]).iterrows()):
-        rr = r + 2 + i
+    rr = r + 2
+    for _, m in sel_m[sel_m["h"].isin([1, 4])].sort_values(["h", "MAPE"]).iterrows():
+        f(fs, f"B{rr}", "chosen" if (m["model"] == best_model and m["h"] == 4) else None, "label", bold=True)
         f(fs, f"C{rr}", m["model"], "input")
         f(fs, f"D{rr}", int(m["h"]), "input", "0")
         f(fs, f"E{rr}", round(float(m["MAE"]), 3), "input", USD)
         f(fs, f"F{rr}", round(float(m["RMSE"]), 3), "input", USD)
         f(fs, f"G{rr}", round(float(m["MAPE"]), 4), "input", PCT)
         f(fs, f"H{rr}", int(m["n"]), "input", "0")
+        rr += 1
+    rr += 1
+    section(fs, rr, f"2) Holdout, scored once (origins from {q_label(hold0)}): chosen model and baseline only")
+    header_row(fs, rr + 1, ["Model", "Horizon (q)", "MAE", "RMSE", "MAPE", "Forecasts"])
+    rr += 2
+    for _, m in hold_m.sort_values(["model", "h"]).iterrows():
+        f(fs, f"C{rr}", m["model"], "input")
+        f(fs, f"D{rr}", int(m["h"]), "input", "0")
+        f(fs, f"E{rr}", round(float(m["MAE"]), 3), "input", USD)
+        f(fs, f"F{rr}", round(float(m["RMSE"]), 3), "input", USD)
+        f(fs, f"G{rr}", round(float(m["MAPE"]), 4), "input", PCT)
+        f(fs, f"H{rr}", int(m["n"]), "input", "0")
+        rr += 1
 
     for ws in wb.worksheets:
         ws.freeze_panes = "C4" if ws.title not in ("Cover",) else None

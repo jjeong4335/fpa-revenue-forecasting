@@ -1,6 +1,6 @@
 # Demo Grid Equipment Co. (fictional): FP&A one-pager
 
-> **DEMO** - fictional company, synthetic data. Re-run with a real filer (`python -m fpa.sec`).
+> **DEMO** - fictional company, synthetic data.
 
 Source: synthetic (fpa/demo.py) - not a real company. $ millions. Model: `DEMO_FPA_model.xlsx`.
 
@@ -8,31 +8,39 @@ Source: synthetic (fpa/demo.py) - not a real company. $ millions. Model: `DEMO_F
 
 - Revenue grew from $5,949mm (FY2014) to $10,070mm (FY2025), a 4.9% CAGR.
 - FY2025: gross margin 31.9%, operating margin 15.3%, net margin 10.7%, ROE 9.2%, ROA 3.5%, liabilities / assets 61.0%, interest coverage 6.3x.
+- Reported cash flows reconcile to reported cash within $0mm in every year shown; the projection's cash-flow ending cash equals balance-sheet cash every year.
 
-## Forecast accuracy (walk-forward, last 16 quarters)
+## Revenue forecast backtest
 
-| model | MAPE, next quarter | MAPE, 4 quarters ahead |
+Demo data has no filing dates, so latest values are used.
+
+**1. Model selection** (origins 2016Q4-2023Q3, targets before the holdout), 4 quarters ahead:
+
+| model | MAPE | forecasts |
 |---|---|---|
-| seasonal_drift (used) | 1.9% | 3.1% |
-| sarima | 2.1% | 3.3% |
-| seasonal_naive | 7.5% | 7.0% |
-| regression | 6.2% | 8.0% |
-| lightgbm | 5.5% | 8.6% |
+| seasonal_drift (chosen) | 6.3% | 25 |
+| regression | 6.5% | 25 |
+| sarima | 6.6% | 25 |
+| seasonal_naive | 7.5% | 25 |
+| lightgbm | 8.2% | 25 |
 
-## What forecast error means for the budget
+**2. Holdout** (origins from 2023Q4, scored once):
 
-- Budgets set with `seasonal_drift` missed actual revenue by 2.0% on average over FY2022-FY2025; the seasonal naive baseline missed by 8.1%.
-- Through the contribution margin, that is an operating-income miss of 3.9% of the prior year's operating income on average (naive: 14.4%).
-- FY2025 budget vs actual: revenue variance -1.0%, operating income variance +1.2%.
+| model | 1 quarter ahead | 4 quarters ahead |
+|---|---|---|
+| seasonal_drift (chosen) | 2.2% (n=8) | 3.5% (n=5) |
+| seasonal_naive (baseline) | 5.3% (n=8) | 4.7% (n=5) |
+
+**3. Annual revenue budget** (set on the prior 10-K filing day, holdout years): FY2024 -4.3%, FY2025 -1.0% (actual vs budget).
 
 ## Valuation (DCF, base case)
 
 - WACC 8.4% (CAPM cost of equity 9.8%), terminal growth 2.5%.
-- Enterprise value $21,085mm, equity value $18,146mm, **$47.32 per share**; terminal value is 76% of EV.
-- Scenarios (value per share): Bear $32.69 / Base $47.32 / Bull $59.14; 5-year revenue CAGR 0.6% / 4.6% / 7.6%.
+- Enterprise value $21,085mm, equity value $18,146mm, $47.32 per share; terminal value is 76% of EV.
+- Scenarios (value per share): Bear $32.69 / Base $47.32 / Bull $59.14.
 
 ## Caveats
 
-- Budget figures are assumption-based (no internal budget is public): revenue from the forecast model, costs at prior-year ratios.
-- WACC inputs (risk-free rate, equity risk premium, beta) are stated assumptions on the Assumptions sheet.
-- Not investment advice.
+- The holdout is short (two budget years, a few quarters); treat its MAPE as indicative.
+- Budgets are assumption-based (no internal budget is public): revenue from the forecast model, costs at prior-year ratios.
+- WACC inputs (risk-free rate, equity risk premium, beta) are stated assumptions; base-case growth follows the forecast model. Not investment advice.

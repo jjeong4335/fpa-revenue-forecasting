@@ -1,19 +1,9 @@
 import numpy as np
 import pandas as pd
 
+from fpa import backtest as B
 from fpa import demo
 from fpa import forecast as F
-
-
-def test_walk_forward_never_uses_the_future():
-    q, a = demo.make()
-    y = F.series(q)
-    bt = F.walk_forward(y, test_quarters=6, models=["seasonal_naive", "regression"])
-    assert (bt["target"] > bt["origin"]).all()
-    # seasonal naive forecast for target t is exactly the actual 4 quarters earlier
-    sn = bt[(bt["model"] == "seasonal_naive")]
-    for _, r in sn.iterrows():
-        assert r["forecast"] == y[r["target"] - pd.offsets.QuarterEnd(4)]
 
 
 def test_regression_recovers_a_clean_seasonal_trend():
@@ -23,11 +13,26 @@ def test_regression_recovers_a_clean_seasonal_trend():
     assert np.allclose(f, y.iloc[36:].to_numpy(), rtol=1e-6)
 
 
-def test_budget_impact_signs():
+def test_selection_never_sees_the_holdout_and_holdout_scores_only_two_models():
     q, a = demo.make()
     y = F.series(q)
-    bt = F.walk_forward(y, test_quarters=12, models=["seasonal_naive"])
-    b = F.budget_impact(bt, a)
-    assert len(b) >= 2
-    assert np.allclose(b["variance"], b["actual_revenue"] - b["budget_revenue"])
-    assert (np.sign(b["op_income_impact"]) == np.sign(b["variance"])).all()
+    r = B.run(B.from_series(y, a), "2018-12-31", "2023-12-31")
+    sel, hold = r["selection_forecasts"], r["holdout_forecasts"]
+    assert (sel["target"] <= pd.Timestamp("2023-12-31")).all()
+    assert (sel["origin"] < pd.Timestamp("2023-12-31")).all()
+    assert (hold["origin"] >= pd.Timestamp("2023-12-31")).all()
+    assert set(hold["model"]) <= {r["chosen"], "seasonal_naive"}
+    h4 = r["selection_metrics"].query("h == 4").sort_values("MAPE")
+    assert r["chosen"] == h4.iloc[0]["model"]
+    # seasonal naive forecasts the value four quarters earlier
+    sn = hold[hold["model"] == "seasonal_naive"]
+    for row in sn.itertuples():
+        assert row.forecast == y[row.target - pd.offsets.QuarterEnd(4)]
+
+
+def test_budget_years_split_by_phase():
+    q, a = demo.make()
+    r = B.run(B.from_series(F.series(q), a), "2018-12-31", "2023-12-31")
+    b = r["budgets"]
+    assert set(b.loc[b["fy"] >= 2024, "phase"]) == {"holdout"} and set(b.loc[b["fy"] <= 2023, "phase"]) == {"selection"}
+    assert np.allclose(b["variance"], b["actual_revenue_first_reported"] - b["budget_revenue"])

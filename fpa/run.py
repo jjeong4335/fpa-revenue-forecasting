@@ -26,7 +26,17 @@ def base_growth(y: pd.Series, fc: pd.DataFrame, last_fy: int, last_fy_rev_mm: fl
     return [g1, g2] + [g2 + (fade_to - g2) * k / 3 for k in (1, 2, 3)]
 
 
-def run(ticker: str, recalc: bool = True) -> dict:
+def default_windows(last_fy: int) -> tuple[str, str]:
+    """Holdout = forecasts made from the Q4 two fiscal years before the last 10-K onward
+    (two full budget years plus the latest quarters); selection = the seven years before."""
+    hold = pd.Timestamp(f"{last_fy - 2}-12-31")
+    return str((hold - pd.DateOffset(years=7)).date()), str(hold.date())
+
+
+def run(ticker: str, recalc: bool = True, selection_start: str | None = None,
+        holdout_start: str | None = None) -> dict:
+    from fpa import backtest as B
+
     d = ROOT / "data" / ticker
     meta = json.loads((d / "meta.json").read_text())
     q = pd.read_csv(d / "quarterly_revenue.csv")
@@ -37,36 +47,57 @@ def run(ticker: str, recalc: bool = True) -> dict:
         raise SystemExit(f"non-positive quarterly revenue, check data/{ticker}/quarterly_revenue.csv: "
                          + ", ".join(f"{i.date()}={v:,.0f}" for i, v in bad.items()))
     a = a[a["revenue"] > 0]
-    bt = F.walk_forward(y)
-    m = F.metrics(bt)
-    best = m[m["h"] == 4].sort_values("MAPE").iloc[0]["model"]
     last_fy = int(a.sort_values("fy")["fy"].iloc[-1])
-    # forecast far enough to complete fiscal year last_fy + 2 (10-Qs may already cover part of last_fy + 1)
+    sel0, hold0 = default_windows(last_fy)
+    sel0, hold0 = selection_start or sel0, holdout_start or hold0
+
+    raw = ROOT / "data" / "raw" / f"CIK{int(meta['cik']):010d}.json" if meta.get("cik") else None
+    if raw is not None and raw.exists():
+        facts = json.loads(raw.read_text())
+        data = B.from_sec(facts)
+        from fpa.vintage import vintages
+        revised = int(vintages(facts)["revised"].sum())
+    else:
+        data, revised = B.from_series(y, a), None
+    bt = B.run(data, sel0, hold0)
+    best = bt["chosen"]
+
+    errs = pd.concat([bt["selection_forecasts"], bt["holdout_forecasts"]])
+    errs = errs.rename(columns={"actual_first_reported": "actual"})
     need = (last_fy + 2 - y.index[-1].year) * 4 + (4 - y.index[-1].quarter)
-    fc = F.final_forecast(y, best, bt, h=max(8, need))
-    bud = F.budget_impact(bt, a)
+    fc = F.final_forecast(y, best, errs, h=max(8, need))
     growth = base_growth(y, fc, last_fy, float(a.sort_values("fy")["revenue"].iloc[-1]) / 1e6)
 
     out = ROOT / "outputs" / ticker
     out.mkdir(parents=True, exist_ok=True)
-    bt.to_csv(out / "backtest.csv", index=False)
-    m.to_csv(out / "metrics.csv", index=False)
-    bud.to_csv(out / "budget_impact.csv", index=False)
+    for old in ("backtest.csv", "metrics.csv", "budget_impact.csv"):
+        (out / old).unlink(missing_ok=True)
+    bt["selection_forecasts"].to_csv(out / "selection_forecasts.csv", index=False)
+    bt["selection_metrics"].to_csv(out / "selection_metrics.csv", index=False)
+    bt["holdout_forecasts"].to_csv(out / "holdout_forecasts.csv", index=False)
+    bt["holdout_metrics"].to_csv(out / "holdout_metrics.csv", index=False)
+    bt["budgets"].to_csv(out / "budgets.csv", index=False)
     fc.to_csv(out / "forecast.csv", index=False)
+    summary = {"ticker": ticker, "point_in_time": bt["point_in_time"], "quarters_revised_after_first_report": revised,
+               "selection_origins": [sel0, str((pd.Timestamp(hold0) - pd.offsets.QuarterEnd(1)).date())],
+               "holdout_origins_from": hold0, "chosen_model": best,
+               "selection_criterion": "lowest 4-quarter-ahead MAPE in the selection window",
+               "holdout": {f"{r.model} h={r.h}": round(float(r.MAPE), 4) for r in bt["holdout_metrics"].itertuples()}}
+    (out / "backtest_summary.json").write_text(json.dumps(summary, indent=2, default=str))
 
     from fpa.excel_model import build
 
-    xlsx = build(meta["company"], meta["synthetic"], meta["source"], a, fc, y, m, bud, best, growth,
+    xlsx = build(meta["company"], meta["synthetic"], meta["source"], a, fc, y, bt, growth,
                  out / f"{ticker}_FPA_model.xlsx")
-    result = {"ticker": ticker, "best_model": best, "base_growth": growth, "xlsx": str(xlsx)}
+    result = {**summary, "base_growth": growth, "xlsx": str(xlsx)}
     if recalc:
         from fpa.recalc import recalc as rc
 
         result["recalc"] = rc(xlsx)
     from fpa.powerbi import export
-    export(a, y, fc, bud, m, out / "powerbi")
+    export(a, y, fc, bt, out / "powerbi")
     from fpa.report import write
-    result["report"] = str(write(meta, a, m, bud, best, xlsx, out / "one_page_report.md"))
+    result["report"] = str(write(meta, a, bt, summary, xlsx, out / "one_page_report.md"))
     return result
 
 
@@ -74,8 +105,10 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--ticker", default="DEMO")
     ap.add_argument("--no-recalc", action="store_true")
+    ap.add_argument("--selection-start", help="first selection origin (quarter end), default: holdout - 7 years")
+    ap.add_argument("--holdout-start", help="first holdout origin (quarter end), default: Q4 of last FY - 2")
     a = ap.parse_args()
-    print(json.dumps(run(a.ticker, not a.no_recalc), indent=2, default=str))
+    print(json.dumps(run(a.ticker, not a.no_recalc, a.selection_start, a.holdout_start), indent=2, default=str))
 
 
 if __name__ == "__main__":
