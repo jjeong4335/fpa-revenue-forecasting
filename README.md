@@ -6,10 +6,10 @@ Forecasts a company's quarterly revenue from its SEC filings, measures how wrong
 |---|---|
 | **Data** | SEC EDGAR XBRL company facts (10-K / 10-Q), parsed into quarterly revenue and annual statements |
 | **Forecasting** | seasonal naive (baseline), seasonal naive with drift, multiple linear regression, SARIMA, LightGBM; walk-forward over the last 16 quarters; MAE / RMSE / MAPE |
-| **Excel model** | 3-statement model that balances every year, DCF + WACC (CAPM) + sensitivity grid, scenarios, budget vs actual; 555 live formulas, 0 errors after recalculation |
+| **Excel model** | 3-statement model that balances every year, DCF + WACC (CAPM) + sensitivity grid, scenarios, budget vs actual; 554 live formulas, 0 errors after recalculation |
 | **Stack** | Python, pandas, statsmodels, LightGBM, openpyxl, Excel, Power BI (data model + measures) |
 
-> **Status.** The pipeline, model and tests run end to end on a **fictional demo company** (`fpa/demo.py`), because the build environment could not reach `data.sec.gov`. The numbers below are from that demo and are labelled as such. Running it on a real filer is two commands (see *Run*); the results section should then be regenerated from `outputs/<TICKER>/one_page_report.md`.
+Applied to **Eaton Corporation plc (ETN)**, an electrical power equipment maker, using its 10-K and 10-Q filings for FY2010-FY2025 and Q1-Q3 2026. A fictional demo company (`fpa/demo.py`) runs the same pipeline offline for CI.
 
 ## Pipeline
 
@@ -30,25 +30,28 @@ SEC companyfacts JSON ──fpa.sec──> quarterly_revenue.csv, annual_stateme
 
 **From forecast error to the budget.** An annual revenue budget is set at each fiscal year end as the sum of that origin's four quarterly forecasts. The miss against actual revenue is converted to operating income through the contribution margin (gross margin less the 30% of operating expenses treated as variable), because a revenue shortfall hits profit harder than its own size when costs are committed.
 
-## Results (DEMO company: synthetic data)
+## Results: Eaton (ETN)
 
 Walk-forward MAPE, last 16 quarters:
 
 | model | next quarter | 4 quarters ahead |
 |---|---|---|
-| **seasonal naive with drift** (used) | **1.9%** | **3.1%** |
-| SARIMA(1,1,0)(0,1,1)4 | 2.1% | 3.3% |
-| seasonal naive (baseline) | 7.5% | 7.0% |
-| regression (trend + quarter) | 6.2% | 8.0% |
-| LightGBM | 5.5% | 8.6% |
+| **seasonal naive with drift** (used) | 4.0% | **5.5%** |
+| SARIMA(1,1,0)(0,1,1)4 | **2.6%** | 7.4% |
+| LightGBM | 5.8% | 8.0% |
+| seasonal naive (baseline) | 10.7% | 10.6% |
+| regression (trend + quarter) | 7.7% | 11.8% |
 
-- **Budget impact:** budgets built with the chosen model missed actual revenue by 2.0% on average (FY2022-25), against 8.1% for the naive baseline. In operating income, that is a 3.9% miss against 14.4%.
-- **The simple models won.** LightGBM had about 40 training points and no exogenous drivers, and finished last at the budget horizon. With this little history, structure (seasonality + trend) beats flexibility.
-- **Valuation (base):** WACC 8.4%, terminal growth 2.5%, EV $21.1bn, $47.32 per share (Bear $32.69 / Bull $59.14); terminal value 76% of EV.
+- **Budget impact:** budgets built with the chosen model missed actual revenue by 4.2% on average (FY2023-25), against 9.8% for the naive baseline. In operating income, the miss falls from 15.4% to 7.2%.
+- **Model choice depends on the horizon.** SARIMA is best one quarter ahead; the drift model is best over the four quarters a budget covers, so that is the one used.
+- **FY2025:** revenue $27.4bn, gross margin 37.6%, operating margin 19.0%, ROE 21.6%, ROA 10.3%, interest coverage 21.6x.
+- **Valuation (base):** WACC 8.1%, terminal growth 2.5%, $280 per share (Bear $211 / Bull $336). The base case carries 2026's +22% growth (from three reported quarters) into 2027 at +20% before fading. If 2026 includes acquisitions, that overstates 2027, so treat the DCF as a demonstration of the model rather than a price target; the growth rows on the Assumptions sheet are the lever.
+
+**XBRL lessons from a real filer.** Eaton tags its FY2011, 2013 and 2014 revenue as `Revenues = 0` and reports the real total under `SalesRevenueNet`. Taking the latest filing naively produced negative Q4 revenue. Eaton also never tags total `Liabilities`, files receivables as `ReceivablesNetCurrent`, and its interest-expense tag changes over the years. `fpa/sec.py` ignores non-positive revenue, fills line items from concepts in priority order and derives total liabilities; each case has a test.
 
 ## The Excel model
 
-`outputs/DEMO/DEMO_FPA_model.xlsx`: blue = inputs, black = formulas, green = links, yellow = key assumptions.
+`outputs/ETN/ETN_FPA_model.xlsx` (demo: `outputs/DEMO/`): blue = inputs, black = formulas, green = links, yellow = key assumptions.
 
 | Sheet | Contents |
 |---|---|
